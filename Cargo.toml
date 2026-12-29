@@ -1,0 +1,46 @@
+[package]
+name = "galaxy-control"
+version = "0.3.8"
+edition = "2024"
+description = "Use this PC's keyboard and mouse on a Galaxy phone or tablet through Samsung Multi Control"
+license = "GPL-3.0-or-later"
+authors = ["BlackOutedMind"]
+repository = "https://github.com/BlackOutedMind/galaxy-control"
+
+[dependencies]
+aes = "0.8"
+aes-gcm = "0.10"
+anyhow = "1"
+base64 = "0.22"
+bluer = { version = "0.17", features = ["bluetoothd", "l2cap"] }
+dbus = { version = "0.9", features = ["vendored"], optional = true }
+cbc = { version = "0.1", features = ["alloc"] }
+clap = { version = "4", features = ["derive"] }
+evdev = { version = "0.13", features = ["tokio"] }
+futures = "0.3"
+hex = "0.4"
+if-addrs = "0.13"
+open = "5"
+p256 = { version = "0.13", features = ["ecdh", "pem"] }
+pbkdf2 = "0.12"
+prost = "0.12"
+rand = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rsa = { version = "0.9", features = ["sha2"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.10"
+sha2 = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2.5"
+ashpd = { version = "0.14", default-features = false, features = ["tokio", "input_capture"] }
+reis = { version = "0.7", features = ["tokio"] }
+qrcode = { version = "0.15.0", default-features = false }
+
+[features]
+# Builds D-Bus in, for a single file that runs on any distribution.
+portable = ["dep:dbus"]

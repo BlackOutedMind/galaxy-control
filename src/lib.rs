@@ -1,0 +1,23 @@
+//! Samsung Multi Control client for Linux.
+pub mod advert;
+pub mod auth;
+pub mod bluetooth;
+pub mod check;
+pub mod config;
+pub mod connect;
+pub mod control;
+pub mod edges;
+pub mod feature;
+pub mod hid;
+pub mod hotspot;
+pub mod input;
+pub mod interval;
+pub mod keyboard;
+pub mod link;
+pub mod login;
+pub mod network;
+pub mod placement;
+pub mod speed;
+pub mod touchpad;
+pub mod trace;
+pub mod protocol;

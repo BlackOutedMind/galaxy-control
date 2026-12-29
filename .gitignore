@@ -1,0 +1,9 @@
+target/
+result
+result-*
+# Never publish a sign-in or logs: they name your devices.
+credentials.json
+credentials.key
+*.log
+*.pcap
+.env
