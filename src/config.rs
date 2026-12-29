@@ -8,6 +8,9 @@ use serde::Deserialize;
 #[derive(Default, Deserialize)]
 pub struct FileConfig {
     pub device_name: Option<String>,
+    /// Options that the background service shares with, such as `--pointer-speed`.
+    #[serde(default)]
+    pub share_options: Vec<String>,
 }
 
 pub fn try_config_dir() -> Result<PathBuf> {

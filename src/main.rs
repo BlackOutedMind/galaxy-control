@@ -14,8 +14,9 @@ use galaxy_control::edges::Edges;
 use galaxy_control::input::{self, Held, Hotkey};
 use galaxy_control::keyboard::{Capture, Controls, Network, Offer};
 use galaxy_control::placement::Placement;
-use galaxy_control::{check, config, interval, keyboard, login};
-use tokio::sync::{mpsc, watch};
+use galaxy_control::remote::{Remote, Report, report};
+use galaxy_control::{check, config, interval, keyboard, login, service};
+use tokio::sync::{mpsc, oneshot, watch};
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
@@ -42,6 +43,8 @@ enum Command {
     /// Share the keyboard and mouse over Bluetooth, and over the network when it can
     #[command(alias = "keyboard")]
     Bluetooth(BluetoothArgs),
+    /// Wait in the background until another program starts sharing over D-Bus
+    Service,
     /// Make the pointer smoother in Bluetooth mode; run once with sudo
     Setup,
     /// Find out what stops devices from connecting; takes half a minute
@@ -105,6 +108,9 @@ struct ShareArgs {
     /// Size of this PC's screen
     #[arg(long, default_value = "1920x1080", value_parser = parse_screen)]
     screen: (u32, u32),
+    /// Used by the service: report and take commands as JSON
+    #[arg(long, hide = true)]
+    remote: bool,
     #[command(flatten)]
     network: NetworkArgs,
 }
@@ -180,6 +186,19 @@ async fn main() -> Result<()> {
     if !matches!(cli.command, Command::AuthCallback { .. }) {
         info!("galaxy-control {}", env!("CARGO_PKG_VERSION"));
     }
+    let remote = match &cli.command {
+        Command::Run(args) => args.share.remote,
+        Command::Bluetooth(args) => args.share.remote,
+        _ => false,
+    };
+    let result = execute(cli).await;
+    if remote && let Err(error) = &result {
+        report(&Report::Failed(format!("{error:#}")));
+    }
+    result
+}
+
+async fn execute(cli: Cli) -> Result<()> {
     match cli.command {
         Command::Login => {
             let credentials = login::login(&cli.adapter, true).await?;
@@ -190,6 +209,10 @@ async fn main() -> Result<()> {
         Command::Devices => {
             print_devices(&stored()?);
             Ok(())
+        }
+        Command::Service => {
+            let service = service::Service { program: std::env::current_exe()?, adapter: cli.adapter, known: account };
+            service.run(zbus::Connection::session().await?).await
         }
         Command::Setup => interval::setup(),
         Command::Check(args) => check::run(&cli.adapter, args.interface.as_deref(), &stored()?).await,
@@ -216,6 +239,11 @@ async fn main() -> Result<()> {
             share(&cli.adapter, args.share, names, Some(offer), !args.bluetooth_only).await
         }
     }
+}
+
+/// Names of the devices on the account that sharing can use.
+fn account() -> Vec<String> {
+    Credentials::load().ok().flatten().map(|c| names(&capable(&c)).into_values().collect()).unwrap_or_default()
 }
 
 fn stored() -> Result<Credentials> {
@@ -278,8 +306,7 @@ fn placement() -> Placement {
 
 fn arrange(args: ArrangeArgs) -> Result<()> {
     let mut placement = placement();
-    let mut known: Vec<String> =
-        Credentials::load().ok().flatten().map(|c| names(&capable(&c)).into_values().collect()).unwrap_or_default();
+    let mut known = account();
     known.extend(placement.names().filter(|name| !known.contains(name)).collect::<Vec<_>>());
     known.sort_by_key(|name| placement.rank(name));
     let devices = if args.devices.is_empty() {
@@ -372,7 +399,16 @@ async fn share(
     for (name, side) in &args.place {
         placement.put(&full_name(&known, name)?, *side);
     }
-    let edges = if args.keys_only { None } else { open_edges().await };
+    let (remote, mut other_gone) = if args.remote { Remote::stdio() } else { (Remote::none(), oneshot::channel().1) };
+    let edges = if args.keys_only {
+        None
+    } else {
+        tokio::select! {
+            edges = open_edges() => edges,
+            // The service may be told to stop before the desktop is answered.
+            _ = &mut other_gone, if args.remote => return Ok(()),
+        }
+    };
     let (capture, reader) = match edges {
         Some(edges) => {
             let (asks, asked) = mpsc::unbounded_channel();
@@ -399,8 +435,12 @@ async fn share(
         placement,
         pointer_speed: args.pointer_speed,
         wheel_step: args.wheel_step,
+        remote,
     };
-    let mut connector = args.network.connector(adapter, offer.is_none());
+    let mut network_args = args.network;
+    // Nobody would see the code that a hotspot may need, while this PC is off its Wi-Fi.
+    network_args.no_hotspot |= args.remote;
+    let mut connector = network_args.connector(adapter, offer.is_none());
     let (wanted, wishes) = mpsc::unbounded_channel();
     let (ready, features) = mpsc::unbounded_channel();
     let network = Network { names, screen: args.screen, wanted, features };
@@ -416,6 +456,7 @@ async fn share(
         result = reader => result,
         result = keyboard::run(offer, &mut events, &mut controls, network) => result,
         result = upgrade => result,
+        _ = &mut other_gone, if args.remote => Ok(()),
         _ = tokio::signal::ctrl_c() => Ok(()),
         _ = terminate.recv() => Ok(()),
     };

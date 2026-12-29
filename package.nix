@@ -20,6 +20,7 @@ rustPlatform.buildRustPackage {
       ./src
       ./tests
       ./examples
+      ./data
     ];
   };
   cargoLock.lockFile = ./Cargo.lock;
@@ -29,6 +30,8 @@ rustPlatform.buildRustPackage {
     makeWrapper
   ];
   buildInputs = [ dbus ];
+  # The tests start a private dbus-daemon.
+  nativeCheckInputs = [ dbus ];
 
   postInstall = ''
     wrapProgram $out/bin/galaxy-control --suffix PATH : ${
@@ -37,6 +40,8 @@ rustPlatform.buildRustPackage {
         xdg-utils
       ]
     }
+    install -Dm644 data/io.github.BlackOutedMind.GalaxyControl.service -t $out/share/dbus-1/services
+    substituteInPlace $out/share/dbus-1/services/*.service --replace-fail @bin@ $out/bin
   '';
 
   meta = {

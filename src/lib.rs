@@ -17,6 +17,8 @@ pub mod link;
 pub mod login;
 pub mod network;
 pub mod placement;
+pub mod remote;
+pub mod service;
 pub mod speed;
 pub mod touchpad;
 pub mod trace;

@@ -15,6 +15,7 @@ use galaxy_control::link::{self, CommandLink, Identity, REQUEST, RESPONSE, Wire,
 use galaxy_control::network::Network;
 use galaxy_control::placement::Placement;
 use galaxy_control::protocol::command::{McfPacket, decrypt, encrypt};
+use galaxy_control::remote::{Command, Ready, Remote, Status};
 use prost::Message;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -161,6 +162,8 @@ struct User {
     keys: mpsc::Sender<Input>,
     grab: watch::Receiver<bool>,
     wanted: mpsc::UnboundedReceiver<Event>,
+    status: watch::Receiver<Option<Status>>,
+    commands: mpsc::UnboundedSender<Command>,
     _session: JoinHandle<anyhow::Result<()>>,
 }
 
@@ -171,6 +174,8 @@ impl User {
         let (wants, mut wanted) = mpsc::unbounded_channel();
         let (ready, features) = mpsc::unbounded_channel();
         let address = Address::new(PHONE);
+        let (shown, status) = watch::channel(None);
+        let (commands, obeyed) = mpsc::unbounded_channel();
         let session = tokio::spawn(async move {
             let held = |keys: &str| Held::new(keys.parse().unwrap());
             let mut controls = Controls {
@@ -181,6 +186,7 @@ impl User {
                 placement: Placement::load(None),
                 pointer_speed: 1.0,
                 wheel_step: 1,
+                remote: Remote { status: shown, commands: obeyed },
             };
             let names = [(address, "Phone".to_string())].into();
             let network = keyboard::Network { names, screen: (1920, 1080), wanted: wants, features };
@@ -188,7 +194,7 @@ impl User {
         });
         assert!(matches!(wanted.recv().await, Some(Event::Wanted(a, _)) if a == address));
         ready.send((address, feature)).unwrap();
-        Self { keys, grab, wanted, _session: session }
+        Self { keys, grab, wanted, status, commands, _session: session }
     }
 
     async fn input(&self, kind: Kind) {
@@ -203,6 +209,11 @@ impl User {
 
     async fn grabbed(&mut self, wanted: bool) {
         timeout(Duration::from_secs(5), self.grab.wait_for(|g| *g == wanted)).await.expect("grab state").unwrap();
+    }
+
+    async fn shows(&mut self, wanted: &Status) {
+        let seen = self.status.wait_for(|status| status.as_ref() == Some(wanted));
+        timeout(Duration::from_secs(5), seen).await.expect("status").unwrap();
     }
 
     /// The connection ended: input is back and a new connection is wanted.
@@ -261,6 +272,39 @@ async fn shares_keyboard_and_mouse() {
         assert_eq!(data.tcp().await, expected);
     }
     assert_eq!(data.message("FOCUS_DEVICE_CHANGED").await["TARGET"], PC_ID);
+}
+
+#[tokio::test]
+async fn another_program_can_follow_and_switch() {
+    let (_phone, mut data, mut user) = session(true).await;
+    let ready = vec![Ready { name: "Phone".into(), network: true }];
+    let on_pc = Status { keys_only: true, ready, current: None };
+    let on_phone = Status { current: Some("Phone".into()), ..on_pc.clone() };
+    user.shows(&on_pc).await;
+
+    user.commands.send(Command::SwitchTo("Phone".into())).unwrap();
+    user.grabbed(true).await;
+    assert_eq!(data.message("FOCUS_DEVICE_CHANGED").await["TARGET"], "77");
+    user.shows(&on_phone).await;
+    user.input(Kind::Move(5, 0)).await;
+    assert_eq!(data.datagram().await[..5], [b'M', 0, 5, 0, 0]);
+
+    user.commands.send(Command::SwitchToPc).unwrap();
+    user.grabbed(false).await;
+    assert_eq!(data.message("FOCUS_DEVICE_CHANGED").await["TARGET"], PC_ID);
+    user.shows(&on_pc).await;
+
+    // A key that is down here must come up here, so switching waits for it.
+    user.input(Kind::Key(KeyCode::KEY_ENTER, 1)).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    user.commands.send(Command::SwitchTo("Phone".into())).unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(!*user.grab.borrow());
+    user.input(Kind::Key(KeyCode::KEY_ENTER, 0)).await;
+    user.grabbed(true).await;
+
+    drop(data);
+    user.shows(&Status { ready: Vec::new(), ..on_pc }).await;
 }
 
 #[tokio::test]

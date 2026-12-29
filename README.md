@@ -188,6 +188,42 @@ faces the PC to come back.
 
 There is no file drag and drop or clipboard sharing.
 
+## Control it from another program
+
+`galaxy-control service` waits in the background, so that a desktop's menu can start
+and stop sharing. It is `io.github.BlackOutedMind.GalaxyControl` on the session
+bus, at `/io/github/BlackOutedMind/GalaxyControl`. With the NixOS module, D-Bus starts
+it when something calls it. Elsewhere, run it yourself, or replace `@bin@` in
+`data/io.github.BlackOutedMind.GalaxyControl.service` and copy the file to
+`~/.local/share/dbus-1/services`.
+
+```sh
+name=io.github.BlackOutedMind.GalaxyControl
+path=/io/github/BlackOutedMind/GalaxyControl
+gdbus call --session -d $name -o $path -m $name.Start bluetooth
+gdbus introspect --session -d $name -o $path --only-properties
+gdbus call --session -d $name -o $path -m $name.Stop
+```
+
+| Method | Does |
+| --- | --- |
+| `Start(mode)` | Shares like `bluetooth`, or like `run` when the mode is `network` |
+| `Stop()` | Stops, and returns once this PC has its input back |
+| `SwitchTo(name)` | Uses a device |
+| `SwitchToPc()` | Comes back |
+| `Place(name, side)` | Puts a device `left`, `right`, `above` or `below` |
+
+The properties `State`, `Mode`, `LastError`, `KeysOnly`, `CurrentDevice` and `Devices`
+announce their changes. Each device has a name, a side and a connection.
+
+- `SwitchTo` cannot leave this PC while the screen edges are in use, because the desktop
+  only hands over input there. It works with `--keys-only`.
+- Options come from `~/.config/galaxy-control/config.toml`, such as
+  `share_options = ["--pointer-speed", "0.7"]`. They are read at each start.
+- The service never opens a hotspot, since nobody would see the code to scan.
+- Pairing a new device and signing in still happen in a terminal. Do not share from a
+  terminal and the service at the same time.
+
 ## If it does not work
 
 `galaxy-control check` listens for half a minute and tells which step fails. It
@@ -218,5 +254,5 @@ scrolling does nothing over the network, try `--wheel-step 120`.
 
 ## Develop
 
-`cargo test` runs everything, including a simulated phone. It needs `pkg-config`
-and the D-Bus headers.
+`cargo test` runs everything, including a simulated phone. It needs `pkg-config`,
+the D-Bus headers and `dbus-daemon`.

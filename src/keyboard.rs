@@ -29,6 +29,7 @@ use crate::feature::Feature;
 use crate::hid::{REPORT_MAP, REPORTS, Report, State};
 use crate::input::{Held, Input, Kind, Pacer};
 use crate::placement::{PUSH, Placement, Return, outward, park};
+use crate::remote::{Command, Ready, Remote, Status};
 use crate::speed::Speed;
 use crate::touchpad::Gesture;
 use crate::trace::Trace;
@@ -119,6 +120,8 @@ pub struct Controls {
     pub pointer_speed: f32,
     /// What devices take for one wheel step over the network.
     pub wheel_step: i32,
+    /// Another program that follows and steers.
+    pub remote: Remote,
 }
 
 /// The part of this PC that is a Bluetooth keyboard.
@@ -439,7 +442,14 @@ impl Keyboard<'_> {
         }
         self.watch_sides();
         let mut check = tokio::time::interval(Duration::from_secs(1));
+        let mut shown = None;
         loop {
+            // Input comes far more often than anything that needs reporting.
+            let used = self.in_use();
+            if shown != Some(used) {
+                shown = Some(used);
+                self.publish_status();
+            }
             let due = match self.target {
                 Target::Pushing { until, .. } => Some(until),
                 _ => self.pacer.due(),
@@ -450,6 +460,10 @@ impl Keyboard<'_> {
                     Some(_) => {}
                     None => bail!("the Bluetooth service stopped"),
                 },
+                Some(command) = self.controls.remote.commands.recv() => {
+                    self.obey(command).await;
+                    shown = None;
+                }
                 event = input.recv() => {
                     let Some(event) = event else { bail!("input reading stopped") };
                     let toggle = self.controls.toggle.update(event);
@@ -464,8 +478,12 @@ impl Keyboard<'_> {
                     }
                 }
                 Some((address, feature)) = self.network.features.recv() => self.join(address, feature).await,
-                Some((address, data)) = self.heard.1.recv() => self.hear(address, data).await,
+                Some((address, data)) = self.heard.1.recv() => {
+                    self.hear(address, data).await;
+                    shown = None;
+                }
                 _ = check.tick() => {
+                    shown = None;
                     self.drop_gone().await;
                     self.watch_sides();
                     if matches!(self.target, Target::Phone(_)) {
@@ -490,6 +508,63 @@ impl Keyboard<'_> {
                     _ => self.flush(false).await,
                 },
             }
+        }
+    }
+
+    /// The device in use, and whether over the network.
+    fn in_use(&self) -> Option<(Address, bool)> {
+        match self.target {
+            Target::Phone(address) => Some((address, self.over_network)),
+            _ => None,
+        }
+    }
+
+    fn publish_status(&self) {
+        let network = |address: Address| self.fast.get(&address).is_some_and(|fast| fast.ready);
+        let ready = self.ready().into_iter().map(|(a, name)| Ready { network: network(a), name }).collect();
+        let status = Status {
+            keys_only: matches!(self.controls.capture, Capture::Devices(_)),
+            ready,
+            current: self.in_use().map(|(address, _)| self.name(address)),
+        };
+        self.controls.remote.status.send_if_modified(|last| {
+            let new = last.as_ref() != Some(&status);
+            *last = Some(status);
+            new
+        });
+    }
+
+    /// Does what another program asks.
+    async fn obey(&mut self, command: Command) {
+        let name = match command {
+            Command::SwitchToPc => {
+                if self.target != Target::Pc {
+                    self.back_to_pc().await;
+                }
+                return;
+            }
+            Command::SwitchTo(name) => name,
+        };
+        let Some((address, _)) = self.ready().into_iter().find(|(_, ready)| *ready == name) else {
+            warn!("{name} is not ready");
+            return;
+        };
+        match (&self.controls.capture, self.target) {
+            (_, Target::Phone(current)) if current == address => {}
+            (Capture::Devices(_), _) => {
+                self.release().await;
+                if self.controls.toggle.is_empty() {
+                    self.enter(address, None).await;
+                } else {
+                    self.target = Target::Waiting(address);
+                }
+            }
+            (Capture::Edges(_), Target::Phone(current)) => match self.controls.placement.side(&self.name(current)) {
+                Some(side) => self.replace(current, address, side).await,
+                None => warn!("cannot tell which side {name} should be on"),
+            },
+            // The desktop only hands over input at the edges.
+            (Capture::Edges(_), _) => warn!("push the pointer past an edge to go to {name}"),
         }
     }
 
@@ -1014,6 +1089,11 @@ impl Keyboard<'_> {
             info!("no other phone or tablet is ready");
             return;
         };
+        self.replace(current, other, side).await;
+    }
+
+    /// Goes from `current`, which is on `side`, to `other`, and swaps their sides.
+    async fn replace(&mut self, current: Address, other: Address, side: Side) {
         let (from, to) = (self.name(current), self.name(other));
         self.release().await;
         self.controls.placement.swap(&from, &to);

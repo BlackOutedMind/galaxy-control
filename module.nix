@@ -50,6 +50,8 @@ in
 
   config = lib.mkIf cfg.enable {
     environment.systemPackages = [ cfg.package ];
+    # Lets a desktop's menu start `galaxy-control service`.
+    services.dbus.packages = [ cfg.package ];
     hardware.bluetooth.enable = true;
     # Without these the pointer stutters in Bluetooth mode; see src/interval.rs.
     hardware.bluetooth.settings.LE = {
