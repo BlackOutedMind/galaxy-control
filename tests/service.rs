@@ -9,6 +9,7 @@ use std::time::Duration;
 use galaxy_control::service::{NAME, PATH, Service};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
+use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use zbus::{Connection, connection};
 
@@ -51,7 +52,8 @@ struct Setup {
     folder: PathBuf,
     proxy: GalaxyProxy<'static>,
     address: String,
-    _bus: Child,
+    service: JoinHandle<anyhow::Result<()>>,
+    bus: Child,
 }
 
 async fn connect(address: &str) -> Connection {
@@ -87,7 +89,7 @@ impl Setup {
             .spawn()
             .expect("dbus-daemon is needed for this test");
         let address = BufReader::new(bus.stdout.take().unwrap()).lines().next_line().await.unwrap().unwrap();
-        tokio::spawn(service(&folder).run(connect(&address).await));
+        let service = tokio::spawn(service(&folder).run(connect(&address).await));
         let proxy = GalaxyProxy::builder(&connect(&address).await)
             .destination(NAME)
             .path(PATH)
@@ -95,7 +97,7 @@ impl Setup {
             .build()
             .await
             .unwrap();
-        let setup = Self { folder, proxy, address, _bus: bus };
+        let setup = Self { folder, proxy, address, service, bus };
         setup.until("the service", async || setup.proxy.state().await.is_ok()).await;
         setup
     }
@@ -175,4 +177,11 @@ async fn starts_follows_and_stops_sharing() {
     failing.proxy.start("").await.unwrap();
     failing.until("the reason", async || failing.proxy.last_error().await.unwrap() == "no Bluetooth").await;
     assert_eq!(failing.proxy.state().await.unwrap(), "stopped");
+
+    // It does not outlive the desktop session, and neither does sharing.
+    let mut edges = edges;
+    edges.bus.kill().await.unwrap();
+    let ended = timeout(Duration::from_secs(5), &mut edges.service).await.expect("must end").unwrap();
+    assert!(ended.is_ok(), "{ended:?}");
+    assert!(edges.folder.join("cleaned-up").exists());
 }

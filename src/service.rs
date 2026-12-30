@@ -380,6 +380,8 @@ impl Service {
                         devices.known = (self.known)();
                     }
                 }
+                // The desktop session is over.
+                () = connection.closed() => break Ok(()),
                 _ = tokio::signal::ctrl_c() => break Ok(()),
                 _ = terminate.recv() => break Ok(()),
             }
