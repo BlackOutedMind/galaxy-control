@@ -9,6 +9,14 @@ Samsung and Galaxy are trademarks of Samsung Electronics.
   mouse, and moves to the network by itself when it can. Start here.
 - `galaxy-control run` only uses Samsung's Multi control, described further down.
 
+## Install on Arch Linux
+
+```sh
+git clone -b background-service https://github.com/BlackOutedMind/galaxy-control
+cd galaxy-control/packaging/arch
+makepkg -si
+```
+
 ## Bluetooth, then the network
 
 The PC needs Bluetooth. Run this once, or the pointer stutters. It asks phones
@@ -192,8 +200,8 @@ There is no file drag and drop or clipboard sharing.
 
 `galaxy-control service` waits in the background, so that a desktop's menu can start
 and stop sharing. It is `io.github.BlackOutedMind.GalaxyControl` on the session
-bus, at `/io/github/BlackOutedMind/GalaxyControl`. With the NixOS module, D-Bus starts
-it when something calls it. Elsewhere, run it yourself, or replace `@bin@` in
+bus, at `/io/github/BlackOutedMind/GalaxyControl`. With the NixOS module or the Arch
+package, D-Bus starts it when something calls it. Elsewhere, run it yourself, or replace `@bin@` in
 `data/io.github.BlackOutedMind.GalaxyControl.service` and copy the file to
 `~/.local/share/dbus-1/services`.
 
