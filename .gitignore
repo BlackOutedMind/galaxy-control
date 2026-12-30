@@ -7,3 +7,7 @@ credentials.key
 *.log
 *.pcap
 .env
+/packaging/arch/src
+/packaging/arch/pkg
+/packaging/arch/galaxy-control
+/packaging/arch/*.pkg.tar.*
